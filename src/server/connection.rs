@@ -78,6 +78,8 @@ pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 #[cfg(target_os = "linux")]
 mod linux_terminal;
 mod trusted_devices;
+#[cfg(target_os = "macos")]
+mod display_profiles;
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
 // How long a rejection counts, so also how long a blocked address stays blocked. Longer
@@ -2263,6 +2265,8 @@ impl Connection<'_> {
 
             try_activate_screen();
 
+            #[cfg(target_os = "macos")]
+            display_profiles::connect(self).await;
             let displays_on_login = match select_screen_msg {
                 Some(msg_out) => {
                     super::display_service::update_get_sync_displays_on_login_with_msg(
@@ -4780,8 +4784,12 @@ impl Connection<'_> {
                     return;
                 }
 
+                #[cfg(target_os = "macos")]
+                let use_client_mode = !display_profiles::manages(self.inner.id());
+                #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))]
+                let use_client_mode = true;
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                if !self.view_camera && s.width != 0 && s.height != 0 {
+                if use_client_mode && !self.view_camera && s.width != 0 && s.height != 0 {
                     self.change_resolution(
                         None,
                         &Resolution {
@@ -5017,6 +5025,10 @@ impl Connection<'_> {
                     #[cfg(windows)]
                     if virtual_display_manager::amyuni_idd::is_my_display(&name) {
                         record_changed = false;
+                    }
+                    #[cfg(target_os = "macos")]
+                    if display_profiles::change(self.inner.id(), &name, (r.width, r.height)) {
+                        return;
                     }
                     #[cfg(not(target_os = "macos"))]
                     let scale = 1.0;
@@ -7341,7 +7353,11 @@ mod raii {
                 {
                     *WALLPAPER_REMOVER.lock().unwrap() = None;
                 }
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                #[cfg(target_os = "macos")]
+                if self.1 == AuthConnType::Remote {
+                    display_profiles::disconnect(self.0);
+                }
+                #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))]
                 display_service::restore_resolutions();
                 #[cfg(windows)]
                 let _ = virtual_display_manager::reset_all();
